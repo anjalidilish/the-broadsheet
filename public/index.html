@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Broadsheet" />
+  <title>The Broadsheet — Your Personal Newspaper</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Crisp Centered Gen Z Masthead -->
+    <header class="masthead">
+      <div class="masthead-left">
+        <button class="account-icon-btn" id="accountHeaderBtn" type="button" aria-label="About and My Profile" title="About &amp; Profile">
+          <svg class="account-guest-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+          <span class="account-avatar-letter hidden" id="accountAvatarLetter"></span>
+        </button>
+      </div>
+
+      <div class="masthead-center">
+        <h1 class="masthead-title">THE BROADSHEET</h1>
+        <div class="masthead-sub-row">
+          <span class="edition-dot" id="liveDot" aria-hidden="true"></span>
+          <span class="masthead-sub" id="mastheadSub">THE HINDU · IE · NDTV · TOI</span>
+        </div>
+      </div>
+
+      <div class="masthead-right">
+        <button class="refresh-icon-btn" id="refreshBtn" type="button" aria-label="Refresh latest news" title="Refresh news">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main View Container -->
+    <main class="main-stage">
+      <!-- TAB 1: TODAY / CLEAN SWIPE DECK -->
+      <section class="tab-view active" id="view-deck" role="tabpanel" aria-label="Daily News Deck">
+        <div class="card-stack-wrap" id="cardStackWrap">
+          <!-- Loading state -->
+          <div class="deck-placeholder" id="deckLoading">
+            <div class="spinner"></div>
+            <p class="placeholder-title">Printing today’s drop…</p>
+            <p class="placeholder-sub">Merging live stories from The Hindu, Indian Express, NDTV &amp; Times of India</p>
+          </div>
+
+          <!-- Empty / Finished state -->
+          <div class="deck-placeholder hidden" id="deckEmpty">
+            <div class="empty-emblem" aria-hidden="true">✦</div>
+            <p class="placeholder-title" id="emptyTitle">All caught up!</p>
+            <p class="placeholder-sub" id="emptySub">You’ve swiped through this edition. Refresh for fresh wire stories or replay skipped ones.</p>
+            <div class="empty-actions">
+              <button class="btn-solid primary" id="emptyRefreshBtn" type="button">Fetch Fresh News</button>
+              <button class="btn-solid secondary" id="emptyResurfaceBtn" type="button">Replay Skipped</button>
+            </div>
+          </div>
+
+          <!-- Card stack mounts here -->
+          <div class="card-stack" id="cardStack"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ARCHIVE / SAVED STASH -->
+      <section class="tab-view" id="view-archive" role="tabpanel" aria-label="Saved Articles Archive">
+        <div class="section-header-bar">
+          <div>
+            <h2 class="section-heading">Saved Archive</h2>
+            <p class="section-sub" id="archiveSubtitle">Articles you heart live here permanently.</p>
+          </div>
+          <button class="pill-btn" id="exportArchiveBtn" type="button" title="Export saved list as Markdown">
+            <span>Export</span>
+          </button>
+        </div>
+
+        <div class="archive-controls">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input type="search" id="archiveSearch" placeholder="Search saved headlines…" autocomplete="off" aria-label="Search saved headlines" />
+          </div>
+          <div class="filter-chips" id="archiveFilters"></div>
+        </div>
+
+        <div class="archive-list" id="archiveList"></div>
+      </section>
+
+      <!-- TAB 3: MY TASTE / SUBJECTS, SOURCES & ACCOUNT -->
+      <section class="tab-view" id="view-taste" role="tabpanel" aria-label="My Taste Algorithm">
+        <div class="taste-hero-banner">
+          <div class="taste-hero-top">
+            <h2 class="section-heading">My Taste</h2>
+            <span class="hero-tag">ALGORITHM</span>
+          </div>
+          <p class="taste-hero-sub">Swipe right for more, left for less — or dial in your papers, vibe, and beats below.</p>
+          <div class="taste-stats-grid" id="tasteStats">
+            <div class="stat-tile">
+              <span class="stat-value" id="statRated">0</span>
+              <span class="stat-label">Rated</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-value" id="statLikeRatio">—</span>
+              <span class="stat-label">Liked</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-value" id="statSaved">0</span>
+              <span class="stat-label">Saved</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- OTP Account Sync Panel -->
+        <div class="block-panel account-panel" id="accountPanel">
+          <div class="panel-header">
+            <h3 class="panel-title">Account &amp; Sync</h3>
+            <span class="panel-badge-cyan" id="accountStatusBadge">GUEST MODE</span>
+          </div>
+          <p class="panel-desc" id="accountPanelDesc">Sign in with a 6-digit Email OTP to sync your algorithm and Saved Archive privately across your phone and laptop.</p>
+          <div class="account-actions">
+            <button class="btn-solid primary full" id="openAuthModalBtn" type="button">Sign in with OTP</button>
+            <button class="btn-solid secondary full hidden" id="logoutBtn" type="button">Sign Out</button>
+          </div>
+        </div>
+
+        <!-- Reading Vibe Switcher -->
+        <div class="block-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Reading Vibe</h3>
+            <span class="panel-note">Switch anytime</span>
+          </div>
+          <div class="segmented-control" id="readingVibeControl">
+            <button type="button" data-vibe="regular" class="active">Regular<small>Full mix</small></button>
+            <button type="button" data-vibe="deep">Deep Reads<small>Analysis</small></button>
+            <button type="button" data-vibe="lighter">Lighter<small>No heavy news</small></button>
+          </div>
+        </div>
+
+        <!-- Multi-Source Newspapers + Deduplication Control -->
+        <div class="block-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Newspapers</h3>
+            <span class="panel-badge-lime" id="dedupBadge">0 MERGED</span>
+          </div>
+          <p class="panel-desc">Overlapping stories across newspapers are automatically merged into a single card — preferring your primary paper.</p>
+          <div class="source-list" id="sourceToggles"></div>
+          <div class="primary-source-row">
+            <label for="primarySourceSelect" class="primary-label">When stories overlap, prefer:</label>
+            <select id="primarySourceSelect" class="editorial-select">
+              <option value="hindu">The Hindu</option>
+              <option value="ie">The Indian Express</option>
+              <option value="ndtv">NDTV</option>
+              <option value="toi">Times of India</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Hot News & Wildcards Control -->
+        <div class="block-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Hot News &amp; Wildcards</h3>
+            <label class="switch-toggle" aria-label="Enable Hot News and Wildcards">
+              <input type="checkbox" id="toggleSurprises" checked />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <p class="panel-desc">Sprinkle breaking multi-paper stories and different-genre wildcards into your deck. Switch off for your chosen beats only.</p>
+          <div class="surprise-subcontrols" id="surpriseSubcontrols">
+            <div class="segmented-control" id="surpriseRateControl">
+              <button type="button" data-rate="0.1">Light<small>1 in 10</small></button>
+              <button type="button" data-rate="0.2" class="active">Balanced<small>2 in 10</small></button>
+              <button type="button" data-rate="0.3">Wild<small>3 in 10</small></button>
+            </div>
+            <label class="toggle-row">
+              <span>
+                <strong>Include Hot Front-Page News</strong>
+                <small>Big must-know stories outside your usual beats</small>
+              </span>
+              <input type="checkbox" id="toggleBreaking" checked />
+            </label>
+          </div>
+          <label class="toggle-row">
+            <span>
+              <strong>Hearting boosts the topic</strong>
+              <small>Saving a story also nudges that beat upward</small>
+            </span>
+            <input type="checkbox" id="toggleHeartBoost" checked />
+          </label>
+        </div>
+
+        <!-- Section Sliders -->
+        <div class="block-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">News Beats</h3>
+            <span class="panel-note">Less ← 0 → More</span>
+          </div>
+          <div class="slider-list" id="sectionSliders"></div>
+        </div>
+
+        <!-- Sub-topics & Learned Keywords -->
+        <div class="block-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Fine-Tuned Topics</h3>
+            <span class="panel-note">Tap × to reset</span>
+          </div>
+          <div class="keyword-group" id="mutedSubtopicsGroup">
+            <span class="keyword-group-label sub">Dialed-down sub-topics</span>
+            <div class="keyword-cloud" id="mutedSubtopics"></div>
+          </div>
+          <div class="keyword-group">
+            <span class="keyword-group-label boosted">Boosted keywords</span>
+            <div class="keyword-cloud" id="boostedKeywords"></div>
+          </div>
+          <div class="keyword-group">
+            <span class="keyword-group-label muted">Dialed-down keywords</span>
+            <div class="keyword-cloud" id="mutedKeywords"></div>
+          </div>
+        </div>
+
+        <!-- Standalone Phone App Install Helper -->
+        <div class="block-panel" id="installAppPanel">
+          <div class="panel-header">
+            <h3 class="panel-title">Install on Phone</h3>
+            <span class="panel-badge-cyan">APP MODE</span>
+          </div>
+          <p class="panel-desc" id="installAppDesc">Add The Broadsheet to your Home Screen for a full-screen, standalone app icon — on iPhone tap <strong>Share → Add to Home Screen</strong>; on Android tap <strong>⋮ → Install app</strong>.</p>
+          <button class="btn-solid secondary full hidden" id="installPwaBtn" type="button">Install App Now</button>
+        </div>
+
+        <!-- Reset Controls -->
+        <div class="block-panel">
+          <h3 class="panel-title">Reset &amp; Replay</h3>
+          <div class="reset-actions">
+            <button class="btn-solid secondary" id="clearHistoryBtn" type="button">Clear Seen History</button>
+            <button class="btn-solid danger" id="resetAlgoBtn" type="button">Reset Algorithm</button>
+          </div>
+          <p class="panel-footnote">Your Saved Archive stays completely untouched.</p>
+        </div>
+      </section>
+
+      <!-- TAB 4: DEDICATED MUSIC LOUNGE (Dark Contrast Pop Page) -->
+      <section class="tab-view music-lounge" id="view-music" role="tabpanel" aria-label="Reading Soundtrack Lounge">
+        <div class="music-hero-card" id="musicHeroCard">
+          <div class="music-hero-top">
+            <span class="music-status-pill" id="musicStatusPill">OFF AIR</span>
+            <label class="switch-toggle dark-switch" aria-label="Play background music">
+              <input type="checkbox" id="toggleMusic" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="music-visualizer" id="musicVisualizer" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+
+          <h2 class="music-now-title" id="musicNowTitle">Reading Soundtrack</h2>
+          <p class="music-now-sub" id="musicNowSub">Flip the switch or pick a vibe below to play calm background music while you swipe.</p>
+        </div>
+
+        <div class="music-track-list" id="musicMoodControl">
+          <button type="button" class="track-card active" data-mood="sunrise">
+            <span class="track-badge yellow">01</span>
+            <div class="track-info">
+              <strong>Sunrise Calm</strong>
+              <small>Early-morning warm pads &amp; soft harp</small>
+            </div>
+            <span class="track-state">ACTIVE</span>
+          </button>
+
+          <button type="button" class="track-card" data-mood="groovy">
+            <span class="track-badge orange">02</span>
+            <div class="track-info">
+              <strong>Funky Groove</strong>
+              <small>Bouncy bassline, chill beat &amp; Rhodes stabs</small>
+            </div>
+            <span class="track-state">PLAY</span>
+          </button>
+
+          <button type="button" class="track-card" data-mood="jazz">
+            <span class="track-badge cyan">03</span>
+            <div class="track-info">
+              <strong>Midnight Jazz</strong>
+              <small>Walking upright bass, smoky keys &amp; brushes</small>
+            </div>
+            <span class="track-state">PLAY</span>
+          </button>
+        </div>
+
+        <div class="music-volume-box">
+          <div class="slider-top">
+            <span class="slider-name">Volume</span>
+            <span class="music-vol-badge" id="musicVolumeVal">50%</span>
+          </div>
+          <input type="range" id="musicVolumeSlider" min="5" max="100" step="5" value="50" aria-label="Background music volume" />
+        </div>
+      </section>
+    </main>
+
+    <!-- 4-Tab Accessible Bottom Navigation -->
+    <nav class="bottom-nav" role="tablist" aria-label="Main navigation">
+      <button class="nav-item active" role="tab" aria-selected="true" data-tab="deck">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="2.5" />
+          <line x1="8" y1="9" x2="16" y2="9" />
+          <line x1="8" y1="13" x2="16" y2="13" />
+          <line x1="8" y1="17" x2="12" y2="17" />
+        </svg>
+        <span>Today</span>
+      </button>
+
+      <button class="nav-item" role="tab" aria-selected="false" data-tab="archive">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+          </svg>
+          <span class="nav-count hidden" id="navArchiveCount">0</span>
+        </span>
+        <span>Archive</span>
+      </button>
+
+      <button class="nav-item" role="tab" aria-selected="false" data-tab="taste">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="21" x2="4" y2="14" />
+          <line x1="4" y1="10" x2="4" y2="3" />
+          <line x1="12" y1="21" x2="12" y2="12" />
+          <line x1="12" y1="8" x2="12" y2="3" />
+          <line x1="20" y1="21" x2="20" y2="16" />
+          <line x1="20" y1="12" x2="20" y2="3" />
+          <line x1="1" y1="14" x2="7" y2="14" />
+          <line x1="9" y1="8" x2="15" y2="8" />
+          <line x1="17" y1="16" x2="23" y2="16" />
+        </svg>
+        <span>My Taste</span>
+      </button>
+
+      <button class="nav-item" role="tab" aria-selected="false" data-tab="music">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+          <span class="nav-music-dot hidden" id="navMusicDot"></span>
+        </span>
+        <span>Music</span>
+      </button>
+    </nav>
+
+    <!-- Crisp White In-App Ad-Free Article Reader with Reading Progress & Font Controls -->
+    <div class="reader-overlay hidden" id="readerOverlay" role="dialog" aria-modal="true" aria-labelledby="readerHeadline">
+      <div class="reader-progress-track" aria-hidden="true">
+        <div class="reader-progress-fill" id="readerProgressFill"></div>
+      </div>
+      <div class="reader-topbar">
+        <button type="button" class="reader-back-btn" id="readerBackBtn">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          <span>Back</span>
+        </button>
+        <div class="reader-top-actions">
+          <div class="font-size-stepper" role="group" aria-label="Text size">
+            <button type="button" id="readerFontDown" aria-label="Smaller text" title="Smaller text">A−</button>
+            <button type="button" id="readerFontUp" aria-label="Larger text" title="Larger text">A+</button>
+          </div>
+          <button type="button" class="reader-heart-btn" id="readerHeartBtn" aria-label="Save to Archive" title="Save to Archive">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+            </svg>
+          </button>
+          <a class="pill-btn" id="readerExternalLink" href="#" target="_blank" rel="noopener noreferrer">
+            <span id="readerExternalLabel">Source ↗</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="reader-scroll" id="readerScroll" data-font-size="md">
+        <div class="reader-meta-row" id="readerMeta"></div>
+        <h1 class="reader-headline" id="readerHeadline"></h1>
+        <p class="reader-summary" id="readerSummary"></p>
+        <div class="reader-byline" id="readerByline"></div>
+        <figure class="reader-figure hidden" id="readerFigure">
+          <img id="readerImg" src="" alt="" referrerpolicy="no-referrer" />
+          <figcaption id="readerCaption"></figcaption>
+        </figure>
+        <div class="reader-body" id="readerBody"></div>
+        <div class="reader-also-covered hidden" id="readerAlsoCovered"></div>
+        <div class="reader-footer-bar">
+          <button type="button" class="btn-solid primary full" id="readerDoneBtn">← Back to Deck</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- First-Launch & OTP Profile Creation Modal -->
+    <div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+      <div class="modal-card auth-card">
+        <div class="modal-header-row">
+          <span class="modal-eyebrow-pill cyan">CREATE PROFILE · OTP</span>
+          <button type="button" class="modal-close-btn" id="authCloseBtn" aria-label="Close sign-in dialog">×</button>
+        </div>
+        <h2 class="modal-title" id="authModalTitle">Sign in with OTP</h2>
+        <p class="modal-desc" id="authModalDesc">Create your private profile with a 6-digit Email OTP so your swipes, taste sliders, and Saved Archive stay synced everywhere.</p>
+
+        <!-- Step 1: Details + Request OTP -->
+        <form id="authEmailForm" class="auth-form">
+          <label class="field-label" for="authNameInput">Your name</label>
+          <input type="text" id="authNameInput" class="editorial-input" placeholder="e.g. Anjali" autocomplete="name" />
+
+          <label class="field-label" for="authEmailInput">Email ID</label>
+          <input type="email" id="authEmailInput" class="editorial-input" placeholder="you@example.com" required autocomplete="email" />
+
+          <label class="field-label" for="authPhoneInput">Phone number <span class="opt-label">(optional)</span></label>
+          <input type="tel" id="authPhoneInput" class="editorial-input" placeholder="+91 98765 43210" autocomplete="tel" />
+
+          <label class="checkbox-inline-row">
+            <input type="checkbox" id="authSaveDetails" checked />
+            <span>Save my details on this device</span>
+          </label>
+
+          <p class="auth-error hidden" id="authEmailError"></p>
+          <button type="submit" class="btn-solid primary full" id="authSendOtpBtn">Send 6-Digit OTP</button>
+          <button type="button" class="btn-skip-link" id="authSkipBtn">Skip for now</button>
+        </form>
+
+        <!-- Step 2: Verify OTP -->
+        <form id="authCodeForm" class="auth-form hidden">
+          <div class="otp-preview-banner hidden" id="otpPreviewBanner"></div>
+          <label class="field-label" for="authCodeInput">Enter 6-digit code sent to <strong id="authSentEmail"></strong></label>
+          <input type="text" id="authCodeInput" class="editorial-input otp-input" placeholder="000000" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+          <p class="auth-error hidden" id="authCodeError"></p>
+          <button type="submit" class="btn-solid primary full" id="authVerifyOtpBtn">Verify &amp; Create Profile</button>
+          <button type="button" class="btn-skip-link" id="authBackToEmailBtn">Edit email or details</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- About / Editable Profile Modal (opens from top-left icon!) -->
+    <div class="modal-backdrop hidden" id="aboutModal" role="dialog" aria-modal="true" aria-labelledby="aboutModalTitle">
+      <div class="modal-card about-card">
+        <div class="modal-header-row">
+          <span class="modal-eyebrow-pill">ABOUT ME</span>
+          <button type="button" class="modal-close-btn" id="aboutCloseBtn" aria-label="Close About dialog">×</button>
+        </div>
+        <h2 class="modal-title" id="aboutModalTitle">Your Profile</h2>
+        <p class="modal-desc" id="aboutStatusText">Manage your personal details anytime.</p>
+
+        <form id="aboutProfileForm" class="auth-form">
+          <label class="field-label" for="aboutNameInput">Name</label>
+          <input type="text" id="aboutNameInput" class="editorial-input" placeholder="Your name" autocomplete="name" />
+
+          <label class="field-label" for="aboutPhoneInput">Phone number</label>
+          <input type="tel" id="aboutPhoneInput" class="editorial-input" placeholder="+91 98765 43210" autocomplete="tel" />
+
+          <label class="field-label" for="aboutEmailInput">Email ID</label>
+          <input type="email" id="aboutEmailInput" class="editorial-input" placeholder="you@example.com" autocomplete="email" />
+
+          <label class="checkbox-inline-row">
+            <input type="checkbox" id="aboutSaveDetails" checked />
+            <span>Save my details on this device</span>
+          </label>
+
+          <p class="auth-error hidden" id="aboutProfileError"></p>
+          <button type="submit" class="btn-solid primary full" id="aboutSaveBtn">Save Changes</button>
+        </form>
+
+        <div class="about-footer-actions">
+          <button type="button" class="btn-solid secondary full hidden" id="aboutSignInOtpBtn">Verify with OTP to Sync</button>
+          <button type="button" class="btn-skip-link hidden" id="aboutLogoutBtn">Sign Out</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Periodic Dislike Check-In Questionnaire -->
+    <div class="modal-backdrop hidden" id="feedbackModal" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
+      <div class="modal-card feedback-card">
+        <div class="modal-eyebrow-pill">QUICK CHECK-IN</div>
+        <h2 class="modal-title" id="feedbackTitle">Why did you pass on this?</h2>
+        <p class="feedback-article-quote" id="feedbackQuote"></p>
+        <div class="feedback-options" id="feedbackOptions"></div>
+        <button class="btn-skip-link" id="feedbackSkipBtn" type="button">Skip for now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Airy Swipe Hint Overlay (tap anywhere to start) -->
+  <div class="swipe-coach-overlay hidden" id="welcomePromptModal" role="dialog" aria-modal="true" aria-label="How to swipe">
+    <div class="swipe-coach-inner">
+      <div class="coach-side coach-left">
+        <svg class="coach-arrow" viewBox="0 0 80 48" width="68" height="42" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M68 38 C54 12, 30 10, 12 24" />
+          <path d="M22 14 L10 25 L25 29" />
+        </svg>
+        <span class="coach-title">Swipe left</span>
+        <span class="coach-sub">Not interested</span>
+      </div>
+
+      <div class="coach-divider" aria-hidden="true"></div>
+
+      <div class="coach-side coach-right">
+        <svg class="coach-arrow" viewBox="0 0 80 48" width="68" height="42" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 38 C26 12, 50 10, 68 24" />
+          <path d="M58 14 L70 25 L55 29" />
+        </svg>
+        <span class="coach-title">Swipe right</span>
+        <span class="coach-sub">Interested</span>
+      </div>
+    </div>
+    <span class="coach-tap-hint">Tap anywhere to start</span>
+  </div>
+
+  <!-- First-Launch Quick Onboarding Modal -->
+  <div class="modal-backdrop hidden" id="onboardingModal" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle">
+    <div class="modal-card">
+      <div class="modal-eyebrow-pill cyan">WELCOME TO THE BROADSHEET</div>
+      <h2 class="modal-title" id="onboardingTitle">Pick a few beats to start</h2>
+      <p class="modal-desc">Choose anything you enjoy — we’ll keep a lively, deduplicated mix across The Hindu, Indian Express, NDTV &amp; Times of India.</p>
+      <div class="onboarding-grid" id="onboardingTopics"></div>
+      <div class="modal-footer">
+        <button class="btn-solid primary full" id="onboardingStartBtn" type="button">Start Reading</button>
+        <button class="btn-skip-link" id="onboardingSkipBtn" type="button">Skip — let my swipes decide</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Crisp Accessible Toast (with optional inline Undo action!) -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastMessage"></span>
+    <button type="button" class="toast-action-btn hidden" id="toastActionBtn">Undo</button>
+  </div>
+
+  <script src="/algorithm.js?v=11"></script>
+  <script src="/audio.js?v=11"></script>
+  <script src="/app.js?v=11"></script>
+</body>
+</html>
