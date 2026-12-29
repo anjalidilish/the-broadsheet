@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: the-broadsheet
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: OTP_FROM_EMAIL
+        value: "The Broadsheet <onboarding@resend.dev>"
