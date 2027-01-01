@@ -5,6 +5,7 @@
   const Algo = window.BroadsheetAlgo;
   const AudioEngine = window.BroadsheetAudio ? window.BroadsheetAudio.engine : null;
   const LOCAL_STORAGE_KEY = 'broadsheet_state_v1';
+  const FEED_CACHE_KEY = 'broadsheet_feed_cache_v2';
 
   let state = Algo.createDefaultState();
   let currentUser = null; // { email, name, phone, saveDetails, initial } when signed in via OTP
@@ -20,6 +21,9 @@
   let toastTimer = null;
   let toastActionCb = null;
   let activeReaderArticle = null;
+  let activeReaderParagraphs = [];
+  let activeReaderMode = 'full'; // 'full' | 'eli5'
+  let activeEli5Data = null;
   let readerPushedHistory = false;
   let pendingFeedbackArticle = null;
   let pendingAuthEmail = '';
@@ -131,9 +135,11 @@
     readerHeadline: $('readerHeadline'),
     readerSummary: $('readerSummary'),
     readerByline: $('readerByline'),
+    readerModeSwitch: $('readerModeSwitch'),
     readerFigure: $('readerFigure'),
     readerImg: $('readerImg'),
     readerCaption: $('readerCaption'),
+    readerEli5Box: $('readerEli5Box'),
     readerBody: $('readerBody'),
     readerAlsoCovered: $('readerAlsoCovered'),
     toast: $('toast'),
@@ -364,10 +370,38 @@
     el.mastheadSub.textContent = labels.length ? labels.join(' · ') : 'THE HINDU';
   }
 
+  function loadCachedFeedsImmediate() {
+    try {
+      const raw = localStorage.getItem(FEED_CACHE_KEY);
+      if (!raw) return false;
+      const cached = JSON.parse(raw);
+      if (cached && Array.isArray(cached.articles) && cached.articles.length) {
+        allArticles = cached.articles;
+        duplicatesMergedCount = cached.duplicatesMerged || 0;
+        el.deckLoading.classList.add('hidden');
+        rebuildDeck();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function saveCachedFeeds(articles, mergedCount) {
+    try {
+      // Cache top 140 freshest articles locally so reopening the app renders in < 0.1s!
+      const slim = articles.slice(0, 140);
+      localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({
+        ts: Date.now(),
+        duplicatesMerged: mergedCount || 0,
+        articles: slim
+      }));
+    } catch (_) {}
+  }
+
   // --- LIVE FEEDS ---
-  async function fetchFeeds(force = false) {
+  async function fetchFeeds(force = false, isFollowUp = false) {
     el.liveDot.className = 'edition-dot loading';
-    el.refreshBtn.classList.add('spinning');
+    if (!isFollowUp) el.refreshBtn.classList.add('spinning');
     if (!allArticles.length) {
       el.deckLoading.classList.remove('hidden');
       el.deckEmpty.classList.add('hidden');
@@ -379,20 +413,30 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
-      allArticles = Array.isArray(data.articles) ? data.articles : [];
-      duplicatesMergedCount = data.duplicatesMerged || 0;
+      if (Array.isArray(data.articles) && data.articles.length) {
+        allArticles = data.articles;
+        duplicatesMergedCount = data.duplicatesMerged || 0;
+        saveCachedFeeds(allArticles, duplicatesMergedCount);
+        rebuildDeck();
+      }
       el.liveDot.className = data.stale ? 'edition-dot error' : 'edition-dot';
 
-      rebuildDeck();
+      // If server returned the ultra-fast Front Page pass during a cold start, silently pull the full 4-paper set 5s later!
+      if (data.fastPass && !isFollowUp) {
+        setTimeout(() => fetchFeeds(false, true), 5500);
+      }
+
       if (force) {
         showToast(allArticles.length ? `Fresh edition loaded (${duplicatesMergedCount} duplicates merged)` : 'No fresh stories right now');
       }
     } catch (_) {
       el.liveDot.className = 'edition-dot error';
       el.deckLoading.classList.add('hidden');
-      el.deckEmpty.classList.remove('hidden');
-      el.emptyTitle.textContent = 'Couldn’t load feeds right now';
-      el.emptySub.textContent = 'Check your connection and tap Refresh to try again.';
+      if (!allArticles.length) {
+        el.deckEmpty.classList.remove('hidden');
+        el.emptyTitle.textContent = 'Couldn’t load feeds right now';
+        el.emptySub.textContent = 'Check your connection and tap Refresh to try again.';
+      }
     } finally {
       el.refreshBtn.classList.remove('spinning');
       el.deckLoading.classList.add('hidden');
@@ -414,9 +458,99 @@
     scheduleSave();
   }
 
+  function setReaderMode(mode) {
+    activeReaderMode = mode;
+    el.readerModeSwitch.querySelectorAll('[data-reader-mode]').forEach(btn => {
+      const isActive = btn.dataset.readerMode === mode;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+    });
+
+    if (mode === 'eli5') {
+      el.readerBody.classList.add('hidden');
+      el.readerEli5Box.classList.remove('hidden');
+      loadAndRenderEli5();
+    } else {
+      el.readerEli5Box.classList.add('hidden');
+      el.readerBody.classList.remove('hidden');
+    }
+  }
+
+  async function loadAndRenderEli5() {
+    if (!activeReaderArticle) return;
+    if (activeEli5Data && activeEli5Data.url === activeReaderArticle.url) {
+      renderEli5Box(activeEli5Data);
+      return;
+    }
+
+    el.readerEli5Box.innerHTML = `
+      <div class="reader-loading">
+        <div class="spinner"></div>
+        <span>Breaking this down into simple plain English…</span>
+      </div>
+    `;
+
+    const targetUrl = activeReaderArticle.url;
+    try {
+      const res = await fetch('/api/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: targetUrl,
+          title: activeReaderArticle.title || '',
+          summary: activeReaderArticle.summary || '',
+          paragraphs: activeReaderParagraphs
+        })
+      });
+      const data = await res.json();
+      if (!activeReaderArticle || activeReaderArticle.url !== targetUrl) return;
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not summarize');
+
+      activeEli5Data = { ...data, url: targetUrl };
+      renderEli5Box(activeEli5Data);
+    } catch (_) {
+      if (!activeReaderArticle || activeReaderArticle.url !== targetUrl) return;
+      el.readerEli5Box.innerHTML = `
+        <div class="reader-notice">
+          Couldn’t build the ELI5 summary right now — switch back to <strong>Full Article</strong> to read the report.
+        </div>
+      `;
+    }
+  }
+
+  function renderEli5Box(data) {
+    const sents = Array.isArray(data.sentences) ? data.sentences : [];
+    const jargon = Array.isArray(data.jargon) ? data.jargon : [];
+    const countLabel = `${sents.length} ${sents.length === 1 ? 'sentence' : 'sentences'} · ${data.weightLabel || 'Summary'}`;
+
+    const jargonHtml = jargon.length
+      ? `<div class="eli5-jargon">
+           <span class="eli5-jargon-title">Words made simple</span>
+           <div class="eli5-jargon-list">
+             ${jargon.map(j => `<div class="eli5-jargon-item"><strong>${escapeHtml(j.term)}:</strong> ${escapeHtml(j.meaning)}</div>`).join('')}
+           </div>
+         </div>`
+      : '';
+
+    el.readerEli5Box.innerHTML = `
+      <div class="eli5-header">
+        <span class="eli5-pill">✦ ELI5 · Plain English</span>
+        <span class="eli5-weight-tag">${escapeHtml(countLabel)}</span>
+      </div>
+      ${data.takeaway ? `<p class="eli5-takeaway">${escapeHtml(data.takeaway)}</p>` : ''}
+      <ol class="eli5-list">
+        ${sents.map((s, i) => `<li><span class="eli5-num">${i + 1}</span><span>${escapeHtml(s)}</span></li>`).join('')}
+      </ol>
+      ${jargonHtml}
+    `;
+  }
+
   async function openArticleReader(article) {
     if (!article) return;
     activeReaderArticle = article;
+    activeReaderParagraphs = [];
+    activeEli5Data = null;
+    setReaderMode('full');
 
     try {
       if (!readerPushedHistory) {
@@ -520,6 +654,7 @@
         }
 
         const paragraphs = Array.isArray(data.paragraphs) ? data.paragraphs : [];
+        activeReaderParagraphs = paragraphs;
         let bodyHtml = paragraphs.map(p => `<p>${escapeHtml(p)}</p>`).join('');
 
         if (data.isPaywalled && paragraphs.length < 4) {
@@ -539,6 +674,10 @@
         }
 
         el.readerBody.innerHTML = bodyHtml;
+        if (activeReaderMode === 'eli5') {
+          activeEli5Data = null;
+          loadAndRenderEli5();
+        }
       } else {
         throw new Error('Parse error');
       }
@@ -1611,6 +1750,9 @@
     el.aboutLogoutBtn.addEventListener('click', handleSignOut);
 
     // Reader
+    el.readerModeSwitch.querySelectorAll('[data-reader-mode]').forEach(btn => {
+      btn.addEventListener('click', () => setReaderMode(btn.dataset.readerMode));
+    });
     el.readerBackBtn.addEventListener('click', () => closeArticleReader(false));
     el.readerDoneBtn.addEventListener('click', () => closeArticleReader(false));
     el.readerHeartBtn.addEventListener('click', () => handleHeartArticle(activeReaderArticle));
@@ -1775,14 +1917,29 @@
   async function init() {
     initPwa();
     bindEvents();
-    await checkAuthSession();
-    await loadState();
+
+    // 1. Render locally saved state & cached deck IMMEDIATELY (< 0.05s!) while cloud syncs in background
+    try {
+      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (saved) state = Algo.normalizeState(JSON.parse(saved));
+    } catch (_) {}
+    loadGuestProfile();
     updateMastheadSub();
     syncMusicUI();
     setupAutoResumeMusicIfPreferred();
     updateArchiveBadge();
+    loadCachedFeedsImmediate();
     startFirstLaunchFlow();
-    await fetchFeeds(false);
+
+    // 2. Fetch live feeds + check OTP session in parallel (no waterfall delay!)
+    const feedsPromise = fetchFeeds(false);
+    await checkAuthSession();
+    await loadState();
+    updateMastheadSub();
+    syncMusicUI();
+    updateArchiveBadge();
+    if (allArticles.length) rebuildDeck();
+    await feedsPromise;
   }
 
   init();

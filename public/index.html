@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/styles.css?v=13" />
 </head>
 <body>
   <div class="app-shell">
@@ -397,10 +397,18 @@
         <h1 class="reader-headline" id="readerHeadline"></h1>
         <p class="reader-summary" id="readerSummary"></p>
         <div class="reader-byline" id="readerByline"></div>
+
+        <!-- Full Article vs ELI5 Summary Toggle -->
+        <div class="reader-mode-switch" id="readerModeSwitch" role="tablist" aria-label="Reading mode">
+          <button type="button" role="tab" aria-selected="true" class="reader-mode-btn active" data-reader-mode="full">Full Article</button>
+          <button type="button" role="tab" aria-selected="false" class="reader-mode-btn" data-reader-mode="eli5">✦ ELI5 Summary</button>
+        </div>
+
         <figure class="reader-figure hidden" id="readerFigure">
           <img id="readerImg" src="" alt="" referrerpolicy="no-referrer" />
           <figcaption id="readerCaption"></figcaption>
         </figure>
+        <div class="reader-eli5-box hidden" id="readerEli5Box" aria-live="polite"></div>
         <div class="reader-body" id="readerBody"></div>
         <div class="reader-also-covered hidden" id="readerAlsoCovered"></div>
         <div class="reader-footer-bar">
@@ -546,8 +554,8 @@
     <button type="button" class="toast-action-btn hidden" id="toastActionBtn">Undo</button>
   </div>
 
-  <script src="/algorithm.js?v=11"></script>
-  <script src="/audio.js?v=11"></script>
-  <script src="/app.js?v=11"></script>
+  <script src="/algorithm.js?v=13"></script>
+  <script src="/audio.js?v=13"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>

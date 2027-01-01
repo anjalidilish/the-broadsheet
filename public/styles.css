@@ -1703,6 +1703,176 @@ body {
   border-bottom: 1.5px solid var(--border-subtle);
 }
 
+/* Full Article vs ELI5 Summary Toggle */
+.reader-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: var(--light-gray);
+  border: 2px solid var(--border-ink);
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-hard-sm);
+}
+
+.reader-mode-btn {
+  min-height: 40px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.reader-mode-btn.active {
+  background: var(--white);
+  color: var(--ink);
+  border-color: var(--border-ink);
+  box-shadow: var(--shadow-hard-sm);
+}
+
+.reader-mode-btn[data-reader-mode="eli5"].active {
+  background: var(--yellow);
+  color: var(--ink);
+}
+
+/* ELI5 Breakdown Card */
+.reader-eli5-box {
+  background: #FFFDF2;
+  border: 2px solid var(--border-ink);
+  border-radius: 15px;
+  box-shadow: var(--shadow-hard);
+  padding: 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.eli5-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eli5-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--yellow);
+  color: var(--ink);
+  border: 1.5px solid var(--border-ink);
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.eli5-weight-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--cyan);
+  color: var(--ink);
+  border: 1.5px solid var(--border-ink);
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.eli5-takeaway {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+  padding-bottom: 10px;
+  border-bottom: 1.5px solid var(--border-subtle);
+}
+
+.eli5-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.eli5-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.62;
+  color: #161822;
+}
+
+.reader-scroll[data-font-size="sm"] .eli5-list li { font-size: 13.5px; line-height: 1.56; }
+.reader-scroll[data-font-size="lg"] .eli5-list li { font-size: 17px; line-height: 1.68; }
+
+.eli5-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1.5px solid var(--border-ink);
+  background: var(--lime);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.eli5-jargon {
+  padding-top: 10px;
+  border-top: 1.5px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.eli5-jargon-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.eli5-jargon-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eli5-jargon-item {
+  background: var(--white);
+  border: 1.5px solid var(--border-ink);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--ink-soft);
+}
+
+.eli5-jargon-item strong {
+  color: var(--ink);
+}
+
 .reader-figure { margin: 0 0 16px; }
 .reader-figure img { width: 100%; border-radius: 12px; display: block; border: 2px solid var(--border-ink); }
 .reader-figure figcaption { margin-top: 6px; font-size: 12px; color: var(--ink-muted); line-height: 1.4; }
