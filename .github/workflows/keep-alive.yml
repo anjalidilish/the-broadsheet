@@ -1,0 +1,13 @@
+name: Keep Broadsheet Awake
+
+on:
+  schedule:
+    - cron: "3,11,19,27,35,43,51,59 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping health endpoint
+        run: curl -fsS --max-time 60 https://the-broadsheet.onrender.com/health
