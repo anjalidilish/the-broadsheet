@@ -14,6 +14,8 @@ require 'openssl'
 require 'securerandom'
 require 'digest'
 require 'set'
+require 'zlib'
+require 'stringio'
 
 PORT = (ENV['PORT'] || 3456).to_i
 ROOT_DIR = File.expand_path(__dir__)
@@ -125,6 +127,7 @@ def clean_text(raw)
   text.gsub!(/<[^>]+>/, ' ')
   text = CGI.unescapeHTML(text)
   text.gsub!(/\u00A0/, ' ')
+  text.gsub!(/[\u200B-\u200D\u2060\uFEFF]/, '')
   text.gsub!(/\s+/, ' ')
   text.strip
 end
@@ -149,8 +152,8 @@ def fetch_url(url_str, limit = 4, browser_ua: false)
   http = Net::HTTP.new(uri.host, uri.port)
   http.use_ssl = (uri.scheme == 'https')
   http.verify_mode = OpenSSL::SSL::VERIFY_PEER
-  http.open_timeout = 8
-  http.read_timeout = 10
+  http.open_timeout = browser_ua ? 7 : 4
+  http.read_timeout = browser_ua ? 9 : 5
 
   request = Net::HTTP::Get.new(uri.request_uri)
   request['User-Agent'] = browser_ua ?
@@ -396,6 +399,7 @@ end
 class FeedService
   def initialize
     @mutex = Mutex.new
+    @refreshing = false
     @cache = load_disk_cache
   end
 
@@ -415,16 +419,9 @@ class FeedService
     warn "[FeedService] Failed writing cache: #{e.message}"
   end
 
-  def get_feeds(force: false)
-    @mutex.synchronize do
-      now = Time.now.to_i
-      if !force && @cache && (now - @cache['fetchedAtTs'].to_i) < CACHE_TTL_SECONDS && !@cache['articles'].empty?
-        return @cache.merge('cached' => true)
-      end
-    end
-
+  def fetch_feed_subset(feed_list)
     errors = []
-    threads = FEEDS.map do |feed|
+    threads = feed_list.map do |feed|
       Thread.new do
         begin
           xml = fetch_url(feed[:url])
@@ -466,15 +463,10 @@ class FeedService
 
     raw_articles = by_id.values
     articles, duplicates_merged = deduplicate_and_cluster(raw_articles)
-
-    if articles.empty? && @cache && !@cache['articles'].empty?
-      return @cache.merge('cached' => true, 'stale' => true, 'errors' => errors)
-    end
-
     source_counts = Hash.new(0)
     articles.each { |a| source_counts[a[:sourceKey]] += 1 }
 
-    payload = {
+    {
       'version' => 3,
       'fetchedAt' => Time.now.iso8601,
       'fetchedAtTs' => Time.now.to_i,
@@ -486,13 +478,99 @@ class FeedService
       'errors' => errors,
       'articles' => articles
     }
+  end
+
+  def prewarm_async!
+    Thread.new do
+      begin
+        # Pass 1: Fast Front-Page feeds (~1.5s) so the very first user gets stories immediately!
+        front_feeds = FEEDS.select { |f| f[:front_page] }
+        fast_payload = fetch_feed_subset(front_feeds)
+        @mutex.synchronize do
+          @cache = fast_payload if (@cache.nil? || @cache['articles'].empty?) && !fast_payload['articles'].empty?
+        end
+        # Pass 2: Full 34-feed multi-section edition in background
+        full_payload = fetch_feed_subset(FEEDS)
+        @mutex.synchronize do
+          unless full_payload['articles'].empty?
+            @cache = full_payload
+            save_disk_cache(full_payload)
+          end
+        end
+      rescue StandardError => e
+        warn "[FeedService] Prewarm error: #{e.message}"
+      end
+    end
+  end
+
+  def trigger_background_refresh
+    should_run = false
+    @mutex.synchronize do
+      unless @refreshing
+        @refreshing = true
+        should_run = true
+      end
+    end
+    return unless should_run
+
+    Thread.new do
+      begin
+        full_payload = fetch_feed_subset(FEEDS)
+        @mutex.synchronize do
+          unless full_payload['articles'].empty?
+            @cache = full_payload
+            save_disk_cache(full_payload)
+          end
+        end
+      rescue StandardError => e
+        warn "[FeedService] Background refresh error: #{e.message}"
+      ensure
+        @mutex.synchronize { @refreshing = false }
+      end
+    end
+  end
+
+  def get_feeds(force: false)
+    cached_copy = nil
+    stale_cache = false
 
     @mutex.synchronize do
-      @cache = payload
-      save_disk_cache(payload) unless articles.empty?
+      if @cache && !@cache['articles'].empty?
+        age = Time.now.to_i - @cache['fetchedAtTs'].to_i
+        if !force
+          cached_copy = @cache
+          stale_cache = age >= CACHE_TTL_SECONDS
+        end
+      end
     end
 
-    payload.merge('cached' => false)
+    # Stale-while-revalidate: ALWAYS return cached stories instantly, refresh quietly in background if > 10m old!
+    if cached_copy
+      trigger_background_refresh if stale_cache
+      return cached_copy.merge('cached' => true)
+    end
+
+    # Cold start with zero cache yet: grab fast Front-Page feeds (~1.5s) first, then kick off full crawl in background!
+    unless force
+      fast_payload = fetch_feed_subset(FEEDS.select { |f| f[:front_page] })
+      unless fast_payload['articles'].empty?
+        @mutex.synchronize { @cache = fast_payload }
+        trigger_background_refresh
+        return fast_payload.merge('cached' => false, 'fastPass' => true)
+      end
+    end
+
+    full_payload = fetch_feed_subset(FEEDS)
+    if full_payload['articles'].empty? && @cache && !@cache['articles'].empty?
+      return @cache.merge('cached' => true, 'stale' => true, 'errors' => full_payload['errors'])
+    end
+
+    @mutex.synchronize do
+      @cache = full_payload
+      save_disk_cache(full_payload) unless full_payload['articles'].empty?
+    end
+
+    full_payload.merge('cached' => false)
   end
 end
 
@@ -546,6 +624,7 @@ def extract_article_data(html, url_str)
       next if raw_p =~ /class=["'][^"']*(?:caption|copyright|related|promo|publish|author|comments)/i
       text = clean_text(raw_p)
       next if text.length < 28
+      next if text.include?('Photo Credit:') || text.include?('| Photo')
       next if text =~ /^(?:Published|Updated|Read more|ALSO READ|Also read|Follow us|Comments have to be|Get the latest|Sign up for|Terms of Use|Copyright)/i
       paragraphs << text unless paragraphs.include?(text)
     end
@@ -625,6 +704,320 @@ def extract_article_data(html, url_str)
     readMinutes: read_minutes,
     isPaywalled: is_paywalled
   }
+end
+
+# --- ADAPTIVE ELI5 SUMMARIZER (5-6 sentences for standard stories, 7-9 for deep reports) ---
+ELI5_GLOSSARY = {
+  'extradition'      => 'sending a wanted person back to another country to face trial',
+  'bilateral'        => 'between two countries',
+  'multilateral'     => 'involving many countries together',
+  'sovereignty'      => 'a country’s independent control over its own land and rules',
+  'inflation'        => 'everyday prices rising over time',
+  'repo rate'        => 'the main interest rate the RBI charges banks',
+  'fiscal deficit'   => 'the gap when a government spends more than it earns',
+  'monetary policy'  => 'central bank rules on interest rates and money supply',
+  'electoral roll'   => 'the official list of eligible voters',
+  'sanctions'        => 'trade or financial penalties placed on a country',
+  'tariff'           => 'an extra tax charged on imported goods',
+  'tariffs'          => 'extra taxes charged on imported goods',
+  'ordinance'        => 'a temporary law passed directly by the government without waiting for Parliament',
+  'amendment'        => 'an official change made to an existing law',
+  'litigation'       => 'an ongoing court battle',
+  'contempt'         => 'disobeying a court’s official order',
+  'jurisdiction'     => 'the area or issues a court or agency has legal power over',
+  'post-quantum'     => 'next-generation encryption built to stay safe even against future quantum computers',
+  'vulnerability'    => 'a security weak spot hackers could exploit',
+  'cyberattack'      => 'a digital attack on computers or networks',
+  'geopolitical'     => 'about how countries compete and negotiate for global power',
+  'coalition'        => 'a group of political parties teaming up together',
+  'resolution'       => 'an official formal statement or decision voted on by a group',
+  'gdp'              => 'the total value of everything a country produces in a year',
+  'ndrf'             => 'India’s National Disaster Response Force / disaster relief fund',
+  'sebi'             => 'India’s stock market watchdog',
+  'rbi'              => 'India’s central bank (Reserve Bank of India)',
+  'cert-in'          => 'India’s official government cybersecurity agency',
+  'drdo'             => 'India’s Defence Research and Development Organisation',
+  'isro'             => 'India’s space agency',
+  'subsidy'          => 'money the government pays to keep prices lower for people',
+  'disinvestment'    => 'the government selling part of its ownership in a public company',
+  'referendum'       => 'a direct public vote on a single big question',
+  'ceasefire'        => 'a temporary agreement to stop fighting',
+  'deterrence'       => 'warning someone off from attacking by showing strong consequences',
+  'transshipment'    => 'moving cargo from one ship to another at a major hub port',
+  'emissions'        => 'gases released into the air that warm the planet',
+  'biodiversity'     => 'the rich variety of plants, animals, and ecosystems in nature',
+  'benchmark'        => 'a standard reference point used for comparison',
+  'volatility'       => 'sharp, unpredictable ups and downs in prices',
+  'liquidity'        => 'how easily cash is available to spend or lend',
+  'moratorium'       => 'an official temporary pause on an activity'
+}.freeze
+
+def clean_eli5_sentence(sent)
+  s = sent.to_s.dup
+  # Remove stiff newsroom datelines & wire prefixes
+  s.sub!(/\A(?:[A-Z][A-Za-z.\s]{1,28})\s*:\s+/, '')
+  s.sub!(/\A(?:NEW DELHI|MUMBAI|CHENNAI|BENGALURU|HYDERABAD|KOLKATA|WASHINGTON|LONDON|DHAKA)\b[,\s:-]*/i, '')
+  s.gsub!(/\s*\((?:PTI|ANI|AFP|AP|Reuters|IANS)\)\s*/i, ' ')
+  s.gsub!(/\bon\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*\([A-Z][a-z]+\s+\d{1,2},?\s*\d{4}\)/i, '')
+  s.gsub!(/\s*\([A-Z][a-z]+\s+\d{1,2},?\s*\d{4}\)/, '')
+  # Gentle plain-English word swaps (only clear formal->simple verbs/connectors)
+  s.gsub!(/\bsubsequently\b/i, 'later')
+  s.gsub!(/\bcommenced\b/i, 'started')
+  s.gsub!(/\bapproximately\b/i, 'about')
+  s.gsub!(/\butilise\b|\butilize\b/i, 'use')
+  s.gsub!(/\bfacilitate\b/i, 'help make easier')
+  s.gsub!(/\bconsequently\b/i, 'as a result')
+  s.gsub!(/\bnevertheless\b/i, 'still')
+  s.gsub!(/\bnotwithstanding\b/i, 'despite')
+  s.gsub!(/\baforementioned\b/i, 'earlier-mentioned')
+  s.gsub!(/\bendeavour\b|\bendeavor\b/i, 'effort')
+  s.gsub!(/\bpromulgated\b/i, 'officially issued')
+  s.gsub!(/\breiterated\b/i, 'repeated')
+  s.gsub!(/\bexpressed concern over\b/i, 'worried about')
+  s.gsub!(/\bin the wake of\b/i, 'right after')
+  s.gsub!(/\bin order to\b/i, 'to')
+  s.gsub!(/\s+/, ' ')
+  s.strip!
+  return '' if s.empty?
+  s[0] = s[0].upcase
+  s << '.' unless s =~ /[.!?]["”’']?\z/
+  s
+end
+
+def split_into_sentences(paragraphs)
+  out = []
+  paragraphs.each_with_index do |p, p_idx|
+    # Protect common abbreviations before splitting
+    safe = p.to_s.dup
+    safe.gsub!(/\bU\.S\.A?\./i) { |m| m.gsub('.', '<DOT>') }
+    safe.gsub!(/\bU\.K\./i, 'U<DOT>K<DOT>')
+    safe.gsub!(/\bU\.N\./i, 'U<DOT>N<DOT>')
+    safe.gsub!(/\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Rs|No|vs|Jan|Feb|Mar|Apr|Aug|Sep|Oct|Nov|Dec)\./i, '\1<DOT>')
+    safe.gsub!(/(\d)\.(\d)/, '\1<DOT>\2')
+    safe.scan(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/).each do |raw|
+      s = raw.gsub('<DOT>', '.').strip
+      next if s.length < 34
+      next if s.include?('Photo Credit:') || s.include?('| Photo')
+      next if s =~ /^(?:Read also|Also read|Image|Photo|File photo|Representational|Source:|Courtesy:)/i
+      out << { text: s, para: p_idx }
+    end
+  end
+  out
+end
+
+def call_gemini_eli5(title, summary, paragraphs, target_count)
+  api_key = ENV['GEMINI_API_KEY'].to_s.strip
+  return nil if api_key.empty?
+
+  article_text = paragraphs.join("\n\n")[0, 9000]
+  prompt = <<~PROMPT
+    Explain the following news article in ELI5 (Explain Like I'm 5) style: super clear, warm, everyday plain English with zero jargon or stiff newsroom phrasing.
+    Rules:
+    - Write #{target_count} concise, complete sentences covering: (1) what happened, (2) why it matters, (3) key details/numbers, and (4) what happens next.
+    - Stick strictly to facts in the article. Do not invent anything.
+    - Return ONLY valid JSON with this exact shape:
+      {"headline_simple":"one short plain-English takeaway line","sentences":["sentence 1","sentence 2",...]}
+
+    Headline: #{title}
+    Subhead: #{summary}
+    Article:
+    #{article_text}
+  PROMPT
+
+  uri = URI("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=#{CGI.escape(api_key)}")
+  http = Net::HTTP.new(uri.host, uri.port)
+  http.use_ssl = true
+  http.open_timeout = 8
+  http.read_timeout = 15
+
+  req = Net::HTTP::Post.new(uri.request_uri)
+  req['Content-Type'] = 'application/json'
+  req.body = JSON.generate({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature: 0.3 }
+  })
+
+  res = http.request(req)
+  return nil unless res.is_a?(Net::HTTPSuccess)
+
+  outer = JSON.parse(res.body)
+  raw_text = outer.dig('candidates', 0, 'content', 'parts', 0, 'text').to_s
+  parsed = JSON.parse(raw_text)
+  return nil unless parsed.is_a?(Hash) && parsed['sentences'].is_a?(Array) && !parsed['sentences'].empty?
+
+  {
+    takeaway: parsed['headline_simple'].to_s.strip,
+    sentences: parsed['sentences'].map { |s| s.to_s.strip }.reject(&:empty?),
+    engine: 'ai'
+  }
+rescue StandardError => e
+  warn "[ELI5 Gemini fallback] #{e.message}"
+  nil
+end
+
+def generate_eli5_summary(title:, summary:, paragraphs:)
+  paras = Array(paragraphs).map(&:to_s).reject(&:empty?)
+  full_text = ([title.to_s, summary.to_s] + paras).join(' ')
+  word_count = full_text.split(/\s+/).size
+
+  # Adaptive length based on article weight
+  if word_count >= 750 || paras.length >= 12
+    target_count = 8
+    weight_label = 'Deep report'
+  elsif word_count >= 420 || paras.length >= 7
+    target_count = 6
+    weight_label = 'Full report'
+  else
+    target_count = 5
+    weight_label = 'Quick read'
+  end
+
+  # Collect helpful "Words made simple" jargon decoders found in the article
+  lower_full = full_text.downcase
+  jargon = []
+  ELI5_GLOSSARY.each do |term, meaning|
+    if lower_full =~ /\b#{Regexp.escape(term)}\b/i
+      display_term = term.length <= 4 ? term.upcase : term.split(' ').map(&:capitalize).join(' ')
+      jargon << { term: display_term, meaning: meaning }
+      break if jargon.length >= 4
+    end
+  end
+
+  # Optional AI upgrade if GEMINI_API_KEY is present
+  ai_result = call_gemini_eli5(title, summary, paras, target_count)
+  if ai_result
+    return {
+      ok: true,
+      takeaway: ai_result[:takeaway].empty? ? clean_eli5_sentence(summary.to_s.empty? ? title : summary) : ai_result[:takeaway],
+      sentences: ai_result[:sentences],
+      sentenceCount: ai_result[:sentences].length,
+      weightLabel: weight_label,
+      wordCount: word_count,
+      jargon: jargon,
+      engine: 'ai'
+    }
+  end
+
+  # Built-in smart extractive + plain-English ELI5 engine (works everywhere with zero API keys!)
+  all_sents = split_into_sentences(paras)
+
+  # Handle very short or RSS-only articles gracefully
+  if all_sents.empty?
+    fallback_sents = []
+    fallback_sents << clean_eli5_sentence(title) unless title.to_s.strip.empty?
+    fallback_sents << clean_eli5_sentence(summary) unless summary.to_s.strip.empty?
+    fallback_sents.uniq!
+    return {
+      ok: true,
+      takeaway: fallback_sents.first || 'Quick headline summary',
+      sentences: fallback_sents,
+      sentenceCount: fallback_sents.length,
+      weightLabel: 'Brief update',
+      wordCount: word_count,
+      jargon: jargon,
+      engine: 'local'
+    }
+  end
+
+  # Build term frequency & headline boost map
+  title_toks = story_tokens("#{title} #{summary}")
+  tf = Hash.new(0)
+  all_sents.each do |item|
+    story_tokens(item[:text]).each { |w| tf[w] += 1 }
+  end
+
+  total_sents = all_sents.length
+  scored = all_sents.each_with_index.map do |item, idx|
+    toks = story_tokens(item[:text])
+    next nil if toks.empty?
+
+    tf_score = toks.sum { |w| [tf[w], 5].min } / Math.sqrt(toks.size + 2.0)
+    title_overlap = (toks & title_toks).size * 1.6
+    # Prefer clear medium-length sentences (14-34 words) over sprawling 60-word legalese
+    wc = item[:text].split(/\s+/).size
+    length_score = if wc >= 12 && wc <= 34
+                     2.0
+                   elsif wc < 12
+                     0.6
+                   else
+                     -0.06 * (wc - 34)
+                   end
+    # Numbers/facts/quotes often carry concrete ELI5 clarity
+    fact_bonus = (item[:text] =~ /\b\d+(?:[.,]\d+)?\s*(?:%|crore|lakh|million|billion|years|months|days|hours|km)\b/i) ? 1.4 : 0.0
+    # Slight arc bonus for opening lead and concluding takeaway
+    pos_ratio = idx.to_f / [total_sents - 1, 1].max
+    arc_bonus = (idx == 0 ? 3.2 : (idx == 1 ? 1.5 : (pos_ratio > 0.78 ? 1.0 : 0.0)))
+
+    {
+      idx: idx,
+      text: item[:text],
+      tokens: toks,
+      score: tf_score + title_overlap + length_score + fact_bonus + arc_bonus
+    }
+  end.compact
+
+  # MMR selection across narrative arc so sentences cover Beginning -> Middle -> End with zero repetition
+  selected = []
+  # Always seed with the clearest opening sentence
+  first_pick = scored.first
+  selected << first_pick if first_pick
+
+  remaining = scored.reject { |s| s == first_pick }
+  while selected.length < target_count && !remaining.empty?
+    best = remaining.max_by do |cand|
+      max_sim = selected.map do |sel|
+        shared = (cand[:tokens] & sel[:tokens]).size
+        union = (cand[:tokens] | sel[:tokens]).size
+        union > 0 ? shared.to_f / union : 0.0
+      end.max || 0.0
+      # Penalize sentences too similar to already-picked ones
+      cand[:score] - (max_sim * 9.5)
+    end
+    break if best.nil?
+    selected << best
+    remaining.delete(best)
+  end
+
+  # Restore natural story reading order & simplify into crisp ELI5 sentences
+  ordered_sentences = selected.sort_by { |s| s[:idx] }.map { |s| clean_eli5_sentence(s[:text]) }.reject(&:empty?).uniq
+
+  # Simple plain-English big-picture opener
+  takeaway = if !summary.to_s.strip.empty? && summary.to_s.strip.length <= 220
+               clean_eli5_sentence(summary)
+             else
+               clean_eli5_sentence(title)
+             end
+
+  {
+    ok: true,
+    takeaway: takeaway,
+    sentences: ordered_sentences,
+    sentenceCount: ordered_sentences.length,
+    weightLabel: weight_label,
+    wordCount: word_count,
+    jargon: jargon,
+    engine: 'local'
+  }
+end
+
+class SummaryCache
+  def initialize
+    @mutex = Mutex.new
+    @store = {}
+  end
+
+  def fetch(key)
+    @mutex.synchronize do
+      hit = @store[key]
+      return hit[:data] if hit && (Time.now.to_i - hit[:ts]) < 3600
+    end
+    data = yield
+    @mutex.synchronize do
+      @store.shift if @store.size > 120
+      @store[key] = { ts: Time.now.to_i, data: data }
+    end
+    data
+  end
 end
 
 class ArticleCache
@@ -919,8 +1312,28 @@ class NoCacheFileHandler < WEBrick::HTTPServlet::FileHandler
   end
 end
 
+def send_json(req, res, obj, status = 200)
+  json_str = JSON.generate(obj)
+  res.status = status
+  res['Content-Type'] = 'application/json; charset=utf-8'
+  res['Cache-Control'] = 'no-store'
+  if json_str.bytesize > 1024 && req['accept-encoding'].to_s.include?('gzip')
+    io = StringIO.new
+    gz = Zlib::GzipWriter.new(io)
+    gz.write(json_str)
+    gz.close
+    res['Content-Encoding'] = 'gzip'
+    res['Vary'] = 'Accept-Encoding'
+    res.body = io.string
+  else
+    res.body = json_str
+  end
+end
+
 feed_service = FeedService.new
+feed_service.prewarm_async!
 article_cache = ArticleCache.new
+summary_cache = SummaryCache.new
 auth_store = AuthStore.new
 state_store = UserStateStore.new
 
@@ -942,10 +1355,7 @@ end
 server.mount_proc '/api/feeds' do |req, res|
   force = req.query['refresh'] == '1' || req.query['refresh'] == 'true'
   data = feed_service.get_feeds(force: force)
-  res.status = 200
-  res['Content-Type'] = 'application/json; charset=utf-8'
-  res['Cache-Control'] = 'no-store'
-  res.body = JSON.generate(data)
+  send_json(req, res, data, 200)
 end
 
 server.mount_proc '/api/article' do |req, res|
@@ -966,6 +1376,46 @@ server.mount_proc '/api/article' do |req, res|
     res.body = JSON.generate(data)
   rescue StandardError => e
     res.status = 502
+    res.body = JSON.generate({ ok: false, error: e.message })
+  end
+end
+
+server.mount_proc '/api/summarize' do |req, res|
+  res['Content-Type'] = 'application/json; charset=utf-8'
+  res['Cache-Control'] = 'no-store'
+  if req.request_method != 'POST'
+    res.status = 405
+    res.body = '{"ok":false,"error":"Method not allowed"}'
+    next
+  end
+
+  begin
+    payload = JSON.parse(req.body.to_s)
+    url_str = payload['url'].to_s.strip
+    title = payload['title'].to_s
+    summary = payload['summary'].to_s
+    paragraphs = payload['paragraphs'].is_a?(Array) ? payload['paragraphs'] : []
+
+    # If paragraphs weren't passed yet and URL is supported, fetch them first
+    if paragraphs.empty? && !url_str.empty?
+      uri = URI.parse(url_str)
+      if %w[http https].include?(uri.scheme) && allowed_article_host?(uri.host)
+        art_data = article_cache.fetch(url_str)
+        paragraphs = art_data[:paragraphs] || []
+        title = art_data[:title] if title.empty? && !art_data[:title].to_s.empty?
+        summary = art_data[:description] if summary.empty? && !art_data[:description].to_s.empty?
+      end
+    end
+
+    cache_key = !url_str.empty? ? url_str : Digest::SHA1.hexdigest("#{title}|#{paragraphs.first}")
+    result = summary_cache.fetch(cache_key) do
+      generate_eli5_summary(title: title, summary: summary, paragraphs: paragraphs)
+    end
+
+    res.status = 200
+    res.body = JSON.generate(result)
+  rescue StandardError => e
+    res.status = 400
     res.body = JSON.generate({ ok: false, error: e.message })
   end
 end
